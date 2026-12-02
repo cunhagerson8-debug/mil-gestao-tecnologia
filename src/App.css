@@ -193,27 +193,32 @@
 .mil-chat-launcher span { width: .48rem; height: .48rem; border-radius: 50%; background: #a3d3ff; box-shadow: 0 0 12px #a3d3ff; }
 .mil-chat {
   position: fixed;
-  z-index: 6;
+  z-index: 7;
   right: 1rem;
-  bottom: 4.5rem;
-  width: min(24rem, 100% - 2rem);
-  max-height: calc(100dvh - 5.5rem);
+  bottom: 7.4rem;
+  width: min(26rem, 100% - 2rem);
+  max-height: min(37rem, calc(100dvh - 8.4rem));
   display: flex;
   flex-direction: column;
   background: #101e35;
   border: 1px solid #6387b9;
   border-radius: .7rem;
   box-shadow: 0 18px 48px #0009;
-  overflow: auto;
+  overflow: hidden;
 }
-.mil-chat header { display: flex; justify-content: space-between; align-items: center; padding: .6rem 1rem; border-bottom: 1px solid var(--mil-border); }
+.mil-chat header { display: flex; flex: none; justify-content: space-between; align-items: center; padding: .6rem .85rem; border-bottom: 1px solid var(--mil-border); }
 .home .mil-chat h2 { font-size: 1.2rem; letter-spacing: 0; }
+.mil-chat-subtitle { font-size: .75rem; }
 .mil-chat header button { border: 0; background: transparent; color: #fff; font-size: 1.5rem; padding: 0 .35rem; }
-.mil-chat-history { overflow: auto; min-height: 3rem; max-height: 15rem; padding: .85rem; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .55rem; }
+.mil-chat-history { overflow-y: auto; min-height: 0; overscroll-behavior: contain; padding: .75rem .85rem; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .65rem; }
+.mil-chat-greeting { display: grid; gap: .4rem; font-size: .88rem; line-height: 1.45; }
+.mil-chat-topics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
+.home .mil-chat-topics .mil-button { min-height: 2.75rem; padding: .4rem .55rem; font-size: .76rem; line-height: 1.25; }
 .mil-message { overflow-wrap: anywhere; padding: .55rem .7rem; border-radius: .4rem; background: #1c304b; }
 .mil-message-user { background: #193d6e; }
 .mil-message p { white-space: pre-wrap; }
-.mil-chat form { display: grid; gap: .4rem; padding: .8rem; border-top: 1px solid var(--mil-border); }
+.mil-chat form { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .35rem .55rem; padding: .65rem .85rem; border-top: 1px solid var(--mil-border); }
+.mil-chat form label { grid-column: 1 / -1; font-size: .8rem; }
 .mil-chat textarea { width: 100%; resize: vertical; color: #fff; border: 1px solid #6884a8; border-radius: .3rem; background: #0c172a; padding: .45rem; }
 
 @media (max-width: 960px) {
@@ -225,6 +230,12 @@
 }
 @media (max-width: 680px) {
   .mil-wrap { width: calc(100% - 2rem); }
+  .mil-chat {
+    right: .65rem;
+    bottom: max(.65rem, env(safe-area-inset-bottom));
+    width: min(26rem, 100% - 1.3rem);
+    max-height: calc(100dvh - max(.65rem, env(safe-area-inset-bottom)) - .65rem);
+  }
   .mil-hero-layout, .mil-about, .mil-area, .mil-product-grid { grid-template-columns: minmax(0, 1fr); }
   .mil-city { aspect-ratio: 1.6; }
   .mil-visual { min-height: 12rem; }
@@ -234,6 +245,18 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .home *, .home *::before, .home *::after { animation: none; transition: none; scroll-behavior: auto; }
+}
+
+@media (max-height: 430px) and (min-width: 540px) {
+  .mil-chat {
+    bottom: max(.65rem, env(safe-area-inset-bottom));
+    width: min(32rem, 100% - 2rem);
+    max-height: calc(100dvh - max(.65rem, env(safe-area-inset-bottom)) - .65rem);
+  }
+  .mil-chat-topics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .mil-chat form { position: relative; padding-block: .45rem; }
+  .mil-chat form label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .mil-chat textarea { height: 2.75rem; resize: none; }
 }
 
 .home {

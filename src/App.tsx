@@ -13,7 +13,7 @@ function App() {
     const [milAiMessage, setMilAiMessage] = useState('')
 
 const [milAiLoading, setMilAiLoading] = useState(false)
-const milAiRegistrationCompletedRef = useRef(false)
+const milAiRegistrationCompletedThroughRef = useRef(0)
 
 const [milAiMessages, setMilAiMessages] = useState<
   { role: 'user' | 'assistant'; text: string }[]
@@ -24,16 +24,17 @@ const milAiMessagesRef = useRef<HTMLDivElement | null>(null)
 useEffect(() => {
   const chat = milAiMessagesRef.current
 
-  if (chat) {
-    chat.scrollTo({
-      top: chat.scrollHeight,
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-    })
-  }
-}, [milAiMessages, milAiLoading])
+  if (!chat) return
 
-const sendMilAiMessage = async () => {
-  const message = milAiMessage.trim()
+  const hasMessages = milAiMessages.length > 0
+  chat.scrollTo({
+    top: hasMessages ? chat.scrollHeight : 0,
+    behavior: hasMessages && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto',
+  })
+}, [isMilAiOpen, milAiMessages, milAiLoading])
+
+const sendMilAiMessage = async (text = milAiMessage) => {
+  const message = text.trim()
 
   if (!message || milAiLoading) return
 
@@ -58,14 +59,15 @@ const sendMilAiMessage = async () => {
       },
       body: JSON.stringify({
         messages: conversation,
-        registrationCompleted: milAiRegistrationCompletedRef.current,
+        registrationCompleted: milAiRegistrationCompletedThroughRef.current > 0,
+        registrationCompletedThrough: milAiRegistrationCompletedThroughRef.current,
       }),
     })
 
     const data = await response.json()
 
     if (!response.ok) {
-      throw new Error(data?.error || 'Erro ao consultar a MIL IA.')
+      throw new Error(data?.error || 'Erro ao consultar a Mila.')
     }
 
     const cleanAnswer = (
@@ -80,12 +82,13 @@ setMilAiMessages((prev) => [
 ])
 
     if (data.opportunityRegistration === 'success') {
-      milAiRegistrationCompletedRef.current = true
+      // The response and the confirmation below both join the sent history.
+      milAiRegistrationCompletedThroughRef.current = conversation.length + 2
       setMilAiMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
-          text: 'Seu cadastro foi realizado com sucesso. Obrigado pelas informações.',
+          text: 'Seu cadastro está confirmado. Obrigado pelas informações.',
         },
       ])
     } else if (data.opportunityRegistration === 'failed') {
@@ -99,10 +102,10 @@ setMilAiMessages((prev) => [
     }
     setMilAiMessage('')
   } catch (error) {
-    console.error('Erro MIL IA:', error)
+    console.error('Erro Mila:', error)
     setMilAiMessages((prev) => [
       ...prev,
-      { role: 'assistant', text: 'Não foi possível falar com a MIL IA neste momento. Tente novamente.' },
+      { role: 'assistant', text: 'Não foi possível falar com a Mila neste momento. Tente novamente.' },
     ])
   } finally {
     setMilAiLoading(false)
@@ -128,7 +131,7 @@ setMilAiMessages((prev) => [
             {navigation.map(([id, label]) => (
               <a key={id} href={'#' + id} onClick={() => setMenuOpen(false)}>{label}</a>
             ))}
-            <a href="#mil-ia" onClick={event => { event.preventDefault(); openAssistant() }}>MIL IA</a>
+            <a href="#mil-ia" onClick={event => { event.preventDefault(); openAssistant() }}>Mila</a>
             <a href="#contato" onClick={() => setMenuOpen(false)}>Contato</a>
             <button className="mil-button mil-nav-cta" type="button" onClick={openAssistant}>Solicite uma apresentação</button>
           </nav>
@@ -202,11 +205,11 @@ setMilAiMessages((prev) => [
 
         <section className="mil-wrap mil-assistant" id="mil-ia">
           <div>
-            <p className="mil-kicker">Assistente virtual</p>
-            <h2>MIL IA</h2>
-            <p>Converse com a MIL IA sobre nossas soluções e conte o que sua organização precisa.</p>
+            <p className="mil-kicker">Consultora Virtual</p>
+            <h2>Mila</h2>
+            <p>Converse com a Mila sobre nossas soluções e conte o que sua organização precisa.</p>
           </div>
-          <button className="mil-button mil-primary" type="button" onClick={openAssistant}>Conversar com a MIL IA <span aria-hidden="true">↗</span></button>
+          <button className="mil-button mil-primary" type="button" onClick={openAssistant}>Conversar com a Mila <span aria-hidden="true">↗</span></button>
         </section>
       </main>
 
@@ -224,19 +227,37 @@ setMilAiMessages((prev) => [
       </footer>
 
       <button className="mil-chat-launcher" type="button" aria-expanded={isMilAiOpen} onClick={() => setIsMilAiOpen(!isMilAiOpen)}>
-        <span className="mil-bot-icon" aria-hidden="true">✦</span><strong>MIL IA</strong>
+        <span className="mil-bot-icon" aria-hidden="true">✦</span><strong>Mila</strong>
       </button>
       {isMilAiOpen && (
         <section className="mil-chat" aria-labelledby="mil-chat-title">
           <header>
-            <h2 id="mil-chat-title">MIL IA</h2>
-            <button type="button" onClick={() => setIsMilAiOpen(false)} aria-label="Fechar MIL IA">×</button>
+            <div>
+              <h2 id="mil-chat-title">Mila</h2>
+              <p className="mil-chat-subtitle">Consultora Virtual da MIL Gestão &amp; Tecnologia</p>
+            </div>
+            <button type="button" onClick={() => setIsMilAiOpen(false)} aria-label="Fechar Mila">×</button>
           </header>
           <div className="mil-chat-history" ref={milAiMessagesRef} role="log" aria-label="Histórico da conversa">
-            {milAiMessages.length === 0 && <p>Olá, eu sou a MIL IA. Como posso ajudar seu projeto?</p>}
+            {milAiMessages.length === 0 && (
+              <>
+                <div className="mil-chat-greeting">
+                  <p>Olá! Seja bem-vindo à MIL Gestão &amp; Tecnologia.</p>
+                  <p>Sou a Mila, sua consultora virtual. Estou aqui para apresentar nossas soluções, esclarecer dúvidas e ajudar a transformar suas ideias em projetos.</p>
+                  <p>Como posso ajudar você hoje?</p>
+                </div>
+                <div className="mil-chat-topics" role="group" aria-label="Opções iniciais de atendimento">
+                  {assistantTopics.map(([label, message]) => (
+                    <button key={label} className="mil-button" type="button" onClick={() => void sendMilAiMessage(message)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             {milAiMessages.map((message, index) => (
               <div key={index} className={'mil-message mil-message-' + message.role}>
-                <strong>{message.role === 'user' ? 'Você' : 'MIL IA'}</strong>
+                <strong>{message.role === 'user' ? 'Você' : 'Mila'}</strong>
                 <p>{message.text}</p>
               </div>
             ))}
@@ -256,6 +277,15 @@ setMilAiMessages((prev) => [
 const navigation = [
   ['inicio', 'Início'], ['empresa', 'Quem somos'], ['tecnologia', 'Tecnologia'],
   ['saude', 'Saúde'], ['sustentabilidade', 'Sustentabilidade'], ['produtos', 'Produtos'],
+]
+
+const assistantTopics = [
+  ['Tecnologia e Segurança', 'Quero saber mais sobre Tecnologia e Segurança.'],
+  ['Saúde e Vida', 'Quero saber mais sobre Saúde e Vida.'],
+  ['Sustentabilidade e Energia', 'Quero saber mais sobre Sustentabilidade e Energia.'],
+  ['Desenvolvimento de Sistemas', 'Quero saber mais sobre Desenvolvimento de Sistemas.'],
+  ['Conhecer nossas soluções', 'Quero conhecer as soluções da MIL Gestão & Tecnologia.'],
+  ['Falar com nossa equipe comercial', 'Quero falar com a equipe comercial da MIL Gestão & Tecnologia.'],
 ]
 
 const areas = [

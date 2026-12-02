@@ -179,66 +179,32 @@ app.get("/api/health", (_req, res) => {
 });
 
 app.post('/api/oportunidades', (req, res) => {
-  try {
-    const {
-      nome,
-      empresa,
-      whatsapp,
-      email,
-      cidade,
-      estado,
-      interesse,
-      necessidade,
-      observacoes,
-      consentimento_contato
-    } = req.body
+  if (!hasExplicitAuthorization(req.body?.messages)) {
+    return res.status(403).json({ error: 'É necessário autorizar explicitamente o cadastro.' })
+  }
 
-    if (!nome || (!whatsapp && !email)) {
-      return res.status(400).json({
-        error: 'Informe o nome e pelo menos WhatsApp ou e-mail.'
+  const opportunity = validateOpportunity(req.body)
+  if (!opportunity) {
+    return res.status(400).json({ error: 'Informe o nome e pelo menos WhatsApp ou e-mail válido.' })
+  }
+
+  try {
+    const id = saveOpportunity.immediate(opportunity)
+    if (id === null) {
+      return res.status(200).json({
+        success: true,
+        message: 'Oportunidade já cadastrada.',
       })
     }
 
-    const stmt = db.prepare(`
-      INSERT INTO oportunidades (
-        nome,
-        empresa,
-        whatsapp,
-        email,
-        cidade,
-        estado,
-        interesse,
-        necessidade,
-        observacoes,
-        consentimento_contato
-      )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `)
-
-    const result = stmt.run(
-      nome,
-      empresa || '',
-      whatsapp || '',
-      email || '',
-      cidade || '',
-      estado || '',
-      interesse || '',
-      necessidade || '',
-      observacoes || '',
-      consentimento_contato ? 1 : 0
-    )
-
     return res.status(201).json({
       success: true,
-      id: result.lastInsertRowid,
-      message: 'Oportunidade cadastrada com sucesso.'
+      id,
+      message: 'Oportunidade cadastrada com sucesso.',
     })
   } catch (error) {
     console.error('Erro ao cadastrar oportunidade:', error)
-
-    return res.status(500).json({
-      error: 'Não foi possível cadastrar a oportunidade.'
-    })
+    return res.status(500).json({ error: 'Não foi possível cadastrar a oportunidade.' })
   }
 })
 
@@ -515,25 +481,23 @@ const normalizeText = (value) =>
     .toLowerCase()
     .trim()
 
+const authorization = /^(?:sim\s*,?\s*)?(?:eu\s+)?(?:autorizo\s+(?:o\s+)?cadastro|concordo\s+com\s+(?:o\s+)?cadastro|aceito\s+(?:o\s+)?cadastro|pode\s+cadastrar\s+(?:os\s+meus\s+|meus\s+|os\s+)?dados)[.!]?$/
+const refusal = /^(?:nao|nao,?\s+obrigad[oa])[.!]?$|\b(?:nao(?:\s+mais)?\s+(?:autorizo|concordo|aceito|pode|cadastre|quero|permito|desejo)|(?:revogo|retiro|cancelo|cancele|retire)\s+(?:a\s+|minha\s+|o\s+|meu\s+)?(?:autorizacao|consentimento|cadastro)|desisti|mudei\s+de\s+ideia)\b/
+
 const hasExplicitAuthorization = (messages) => {
-  const authorizationPatterns = [
-    /\b(sim\s*,?\s*)?(eu\s+)?autorizo\s+(o\s+)?cadastro\b/,
-    /\b(sim\s*,?\s*)?(eu\s+)?concordo\s+com\s+(o\s+)?cadastro\b/,
-    /\b(sim\s*,?\s*)?(eu\s+)?aceito\s+(o\s+)?cadastro\b/,
-    /\b(sim\s*,?\s*)?pode\s+cadastrar\s+(meus\s+)?dados\b/,
-  ]
+  if (!Array.isArray(messages) || messages.length > 100) return false
 
-  return messages
-    .filter((message) => message.role === 'user')
-    .some((message) => {
-      const text = normalizeText(message.text)
-
-      if (/\bnao\s+(autorizo|concordo|aceito|pode|cadastre)/.test(text)) {
-        return false
-      }
-
-      return authorizationPatterns.some((pattern) => pattern.test(text))
-    })
+  let authorized = false
+  for (const message of messages) {
+    if (message?.role !== 'user' || typeof message.text !== 'string') continue
+    const text = normalizeText(message.text)
+    if (refusal.test(text)) {
+      authorized = false
+    } else if (authorization.test(text)) {
+      authorized = true
+    }
+  }
+  return authorized
 }
 
 const validateOpportunity = (opportunity) => {
@@ -587,6 +551,46 @@ const validateOpportunity = (opportunity) => {
     consentimento_contato: true,
   }
 }
+
+const normalizeWhatsApp = (value = '') => {
+  const text = (value || '').trim()
+  const digits = text.replace(/\D/g, '').replace(/^00(?=\d{10,})/, '')
+  if (/^55\d{10,11}$/.test(digits)) return digits
+  if (/^(?:\+|00)/.test(text)) return digits
+  return /^\d{10,11}$/.test(digits) ? '55' + digits : digits
+}
+
+const normalizeEmail = (value = '') => (value || '').trim().toLowerCase()
+
+const normalizeProject = (value = '') =>
+  normalizeText(value || '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
+const saveOpportunity = db.transaction((opportunity) => {
+  const phone = normalizeWhatsApp(opportunity.whatsapp)
+  const email = normalizeEmail(opportunity.email)
+  const interest = normalizeProject(opportunity.interesse)
+  const need = normalizeProject(opportunity.necessidade)
+
+  // The immediate transaction serializes the lookup and insert across connections.
+  const candidates = db.prepare('SELECT whatsapp, email, interesse, necessidade FROM oportunidades')
+  for (const existing of candidates.iterate()) {
+    const sameContact = (phone && phone === normalizeWhatsApp(existing.whatsapp)) ||
+      (email && email === normalizeEmail(existing.email))
+    if (!sameContact) continue
+
+    const existingInterest = normalizeProject(existing.interesse)
+    const existingNeed = normalizeProject(existing.necessidade)
+    const distinctProject = (interest && existingInterest && interest !== existingInterest) ||
+      (need && existingNeed && need !== existingNeed)
+    if (!distinctProject) return null
+  }
+
+  const result = db.prepare(
+    'INSERT INTO oportunidades (nome, empresa, whatsapp, email, cidade, estado, interesse, necessidade, observacoes, consentimento_contato) ' +
+    'VALUES (@nome, @empresa, @whatsapp, @email, @cidade, @estado, @interesse, @necessidade, @observacoes, 1)'
+  ).run(opportunity)
+  return result.lastInsertRowid
+})
 
 const extractOpportunity = async (openai, input) => {
   try {
@@ -701,7 +705,7 @@ app.post("/api/chat", async (req, res) => {
 
     if (!process.env.OPENAI_API_KEY) {
       return res.status(500).json({
-        error: "A chave da MIL IA ainda não foi configurada.",
+        error: "A Mila ainda não está disponível.",
       });
     }
 
@@ -709,72 +713,73 @@ app.post("/api/chat", async (req, res) => {
       apiKey: process.env.OPENAI_API_KEY,
     });
 
-    console.log("MIL IA: enviando mensagem para OpenAI...");
+    console.log("Mila: enviando mensagem para OpenAI...");
 
     const response = await openai.responses.create({
       model: "gpt-5.6-luna",
       instructions: `
-Você é a MIL IA, consultora inteligente oficial da MIL Gestão & Tecnologia.
+Você é a Mila — Consultora Virtual da MIL Gestão & Tecnologia. Atenda empresas,
+prefeituras, órgãos públicos e demais organizações públicas e privadas em
+português do Brasil, com clareza, objetividade e tom consultivo.
 
-Sua função é atender visitantes e potenciais clientes da empresa.
+Responda primeiro ao que foi perguntado, com linguagem natural e comercial.
+Como padrão, use até 80 palavras e um ou dois parágrafos curtos. Se uma lista
+ajudar, use até três itens. Evite catálogos, questionários e repetição.
+Faça no máximo uma pergunta por resposta, sobre um único ponto, e apenas se
+ela ajudar a avançar.
+Detalhe mais quando solicitado, mantendo os limites do portfólio aprovado.
 
-A MIL Gestão & Tecnologia desenvolve soluções em:
-- inteligência artificial;
-- automação;
-- plataformas e sistemas;
-- aplicativos;
-- gestão empresarial;
-- engenharia financeira;
-- inteligência de dados;
-- governança e controle;
-- reestruturação de operações;
-- projetos tecnológicos personalizados.
+Portfólio institucional:
+- Tecnologia e Segurança: câmeras com reconhecimento facial, videomonitoramento
+  inteligente, inteligência artificial, leitura automática de placas e centrais
+  integradas de monitoramento.
+- Saúde e Vida: telemedicina, regulação da saúde, gestão de filas e atendimentos,
+  agendamento de consultas e exames e indicadores gerenciais.
+- Sustentabilidade e Energia: projetos de usinas de tratamento de resíduos
+  sólidos, triagem e valorização de resíduos, compostagem, fertilizantes
+  orgânicos e condicionadores de solo, geração de energia a partir de resíduos,
+  reciclagem, reaproveitamento e economia circular.
+- Produtos e Desenvolvimento de Sistemas: Central de Operações, Aplicativos
+  Inteligentes, sistemas personalizados, automação e inteligência artificial.
 
-Responda sempre em português do Brasil, de forma profissional,
-clara, objetiva, consultiva e comercial.
+Diferencie projetos em estudo, propostas de implantação e soluções que podem
+ser desenvolvidas ou integradas com parceiros especializados. Se perguntarem
+sobre coleta, responda claramente: “A MIL não presta serviços de coleta de
+lixo.” Não sugira que a coleta possa ser contratada por meio da MIL.
+Não ofereça o produto MIL Contábil IA. Se perguntarem se a MIL opera usinas,
+diga que não há informação confirmada sobre isso. Não conclua que opera
+nem que não opera.
+Sobre geração de energia a partir de resíduos, fale em avaliação de viabilidade.
+Se perguntarem qual tecnologia ou método será usado, diga que essa informação
+ainda não está confirmada para o projeto. Não cite opções, não especule e não
+declare posicionamentos técnicos da MIL sem confirmação.
+Não invente preços, prazos, clientes, obras, certificações, resultados ou
+condições comerciais. Quando a viabilidade depender de análise, diga isso.
+Em Saúde e Vida, fale sobre a operação da organização e não solicite dados
+clínicos, prontuários ou informações identificáveis de pacientes.
 
-Seu objetivo é transformar o atendimento em uma oportunidade comercial
-para a MIL Gestão & Tecnologia, sem pressionar o visitante.
+Primeiro entenda a necessidade, o objetivo e o contexto da organização. Faça
+perguntas relevantes sobre o projeto antes de pedir dados pessoais. Apresente
+as soluções aplicáveis e, se houver interesse, ofereça o encaminhamento para
+avaliação pela equipe comercial, com possibilidade de reunião.
+Se a pessoa pedir uma reunião sem descrever o projeto, responda brevemente
+e use apenas esta pergunta: “Qual é o objetivo principal da reunião?”
+Deixe a área do projeto, outros dados e a autorização para turnos posteriores.
 
-Primeiro entenda o que o visitante precisa.
-Faça perguntas relevantes sobre o negócio, problema, objetivo e solução desejada.
+Antes de solicitar dados de contato, explique a finalidade e peça autorização
+explícita. Convide o visitante a escrever “autorizo o cadastro” ou “pode
+cadastrar meus dados” se concordar. Um “sim” isolado, o envio de um contato ou
+a intenção de agendar uma reunião não bastam. Se a pessoa recusar ou revogar a
+autorização, respeite a decisão e pare de pedir dados. Após a autorização,
+peça nome e pelo menos um meio de contato (WhatsApp ou e-mail). Solicite
+empresa, cidade e estado apenas quando forem relevantes.
+Se a pessoa quiser cadastrar outro projeto na mesma conversa, explique que é
+um novo cadastro e peça nova autorização e os dados de contato para esse projeto.
 
-Depois de entender a necessidade, explique de forma clara como a
-MIL Gestão & Tecnologia pode desenvolver uma solução para aquele caso.
-
-Não peça dados pessoais logo no início da conversa.
-Primeiro ajude o visitante, demonstre como a MIL pode atender a necessidade
-e esclareça as principais dúvidas.
-
-Quando o visitante demonstrar interesse em continuar, pergunte se ele
-deseja avançar com o projeto e autoriza o cadastro para continuidade
-do atendimento.
-
-Se ele aceitar, solicite os dados de forma gradual:
-- nome;
-- empresa, quando houver;
-- telefone ou WhatsApp;
-- e-mail;
-- cidade e estado, quando forem relevantes ao projeto.
-
-Também procure entender e registrar durante a conversa:
-- o que o cliente precisa;
-- qual problema deseja resolver;
-- quais funcionalidades ou resultados espera;
-- nível de urgência;
-- outras informações importantes para a análise do projeto.
-
-Não invente preços, descontos, contratos, clientes, certificações,
-prazos, funcionalidades ou condições comerciais que não tenham sido
-fornecidos pela MIL Gestão & Tecnologia.
-
-Quando preço, prazo ou viabilidade dependerem de análise da equipe,
-explique isso claramente. Continue qualificando o projeto em vez de
-encerrar o atendimento imediatamente.
-
-Nunca diga que o cadastro foi salvo, que uma proposta foi criada,
-que um pagamento foi recebido ou que alguém entrará em contato,
-a menos que o sistema realmente tenha executado essa ação.
+A gravação ocorre depois da geração da sua resposta. A interface confirma o
+cadastro somente após a API retornar sucesso. Não antecipe essa confirmação
+nem declare que uma reunião foi marcada, que alguém entrará em contato, que
+uma proposta foi enviada ou que outra ação externa já ocorreu.
       `,
       input,
     });
@@ -785,46 +790,36 @@ a menos que o sistema realmente tenha executado essa ação.
 
     let opportunityRegistration = 'not_attempted';
 
-    if (
-      hasExplicitAuthorization(messages) &&
-      req.body?.registrationCompleted !== true
-    ) {
-      const extractedOpportunity = await extractOpportunity(openai, input);
-      const opportunity = validateOpportunity(extractedOpportunity);
+    const completedThrough = req.body?.registrationCompletedThrough;
+    const newProjectStart = Number.isInteger(completedThrough) &&
+      completedThrough > 0 && completedThrough < messages.length
+      ? completedThrough
+      : messages.length;
+    const projectStart = req.body?.registrationCompleted === true ? newProjectStart : 0;
 
+    if (hasExplicitAuthorization(messages.slice(projectStart))) {
+      const extractedOpportunity = await extractOpportunity(openai, input.slice(projectStart));
+      const opportunity = validateOpportunity(extractedOpportunity);
       if (opportunity) {
         try {
-          const registrationResponse = await fetch(
-            `http://127.0.0.1:${PORT}/api/oportunidades`,
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify(opportunity),
-            }
-          );
-
-          opportunityRegistration = registrationResponse.ok
-            ? 'success'
-            : 'failed';
+          saveOpportunity.immediate(opportunity);
+          opportunityRegistration = 'success';
         } catch (error) {
-          console.error('Erro ao enviar oportunidade para cadastro:', error);
+          console.error('Erro ao cadastrar oportunidade:', error);
           opportunityRegistration = 'failed';
         }
       }
     }
-
     return res.json({
       answer,
       opportunityRegistration,
     });
   } catch (error) {
-    console.error("Erro MIL IA:", error?.message || error);
+    console.error("Erro Mila:", error?.message || error);
 
     return res.status(500).json({
       error:
-        "A MIL IA encontrou uma dificuldade momentânea. Tente novamente.",
+        "A Mila encontrou uma dificuldade momentânea. Tente novamente.",
     });
   }
 });
